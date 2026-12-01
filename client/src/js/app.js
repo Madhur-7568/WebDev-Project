@@ -1,3 +1,4 @@
+import { authManager } from './auth.js';
 /**
  * VAMS Smart Event Management — Master Application Controller
  * Handles Public Website, SaaS Dashboard, Interactive Seating,
@@ -9,6 +10,7 @@ import { SeatingManager } from './seating.js';
 import { detectScheduleConflicts } from './conflictDetector.js';
 import { QRTicketService } from './qrTicket.js';
 import { renderDashboardCharts } from './charts.js';
+import { reviewsManager } from './reviews.js';
 
 class VAMSApp {
   constructor() {
@@ -300,15 +302,17 @@ class VAMSApp {
 
     let events = this.store.getEvents().filter(e => e.status === 'published');
 
-    if (this.activeCategoryFilter !== 'All') {
-      events = events.filter(e => e.category === this.activeCategoryFilter);
+    if (this.activeCategoryFilter && this.activeCategoryFilter !== 'All') {
+      const targetCat = this.activeCategoryFilter.trim().toLowerCase();
+      events = events.filter(e => (e.category || '').trim().toLowerCase() === targetCat);
     }
 
     if (this.searchQuery.trim()) {
       const q = this.searchQuery.toLowerCase();
       events = events.filter(e => 
-        e.title.toLowerCase().includes(q) || 
-        e.venue.toLowerCase().includes(q) || 
+        (e.title || '').toLowerCase().includes(q) || 
+        (e.category || '').toLowerCase().includes(q) || 
+        (e.venue || '').toLowerCase().includes(q) || 
         (e.tags && e.tags.some(t => t.toLowerCase().includes(q)))
       );
     }
@@ -459,6 +463,7 @@ class VAMSApp {
       'volunteers': ['Student Volunteer Force', 'Duty scheduling, check-in status, and logistics allocation.'],
       'budget': ['Event Financials & Budget Tracker', 'Revenue, estimated vs actual expenses, and profit/loss calculation.'],
       'analytics': ['Reports & Predictive Analytics', 'Data visualizations, trends, and exportable CSV reports.'],
+      'reviews': ['Event Reviews & Campus Feedback', 'Attendee star ratings, post-event sentiment, and organizer insights.'],
       'notifications': ['Notification Center', 'Real-time alerts, milestones, and system warnings.'],
       'settings': ['System Settings & Demo Data', 'Dark/light mode switcher, role switcher, and factory data reset.']
     };
@@ -512,6 +517,9 @@ class VAMSApp {
         break;
       case 'notifications':
         this.renderDashboardNotifications(contentArea);
+        break;
+      case 'reviews':
+        reviewsManager.render(contentArea);
         break;
       case 'settings':
         this.renderDashboardSettings(contentArea);
@@ -2259,6 +2267,32 @@ class VAMSApp {
 
         this.unmountModal('modal-booking');
         this.showToast(`🎉 Success! Seat(s) ${selectedSeatsArray.join(', ')} booked for ${attendee.name}!`, 'success');
+
+        // Automated Email Notification dispatch (Feature 6: Nodemailer Integration)
+        fetch('http://localhost:5000/api/notifications/send-ticket-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: attendee.email,
+            name: attendee.name,
+            ticketId: attendee.ticketId,
+            eventTitle: event.title,
+            venue: event.venue,
+            date: event.date,
+            seats: attendee.seats,
+            seatSection: attendee.seatSection
+          })
+        }).then(res => res.json())
+          .then(data => {
+            if (data.success) {
+              this.showToast(`📧 Confirmation email sent to ${attendee.email}!`, 'success');
+              if (data.previewUrl) {
+                console.log('Ethereal Email Web Preview:', data.previewUrl);
+              }
+            }
+          })
+          .catch(err => console.log('Notification server info:', err.message));
+
         this.openTicketPassModal(attendee.ticketId);
         this.renderPublicEvents();
       };
@@ -2649,3 +2683,17 @@ class VAMSApp {
 // Instantiate and attach to window
 window.vamsApp = new VAMSApp();
 
+
+// Expose Auth Manager globally and sync header button on load
+window.vamsAuth = authManager;
+window.addEventListener('DOMContentLoaded', () => {
+  authManager.syncAppRoleAndHeader();
+  if (window.location.hash === '#login') {
+    authManager.openAuthPage('login');
+  }
+});
+window.addEventListener('hashchange', () => {
+  if (window.location.hash === '#login') {
+    authManager.openAuthPage('login');
+  }
+});
